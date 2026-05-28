@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cerradura Inteligente</title>
+
+<!-- Cliente MQTT para el navegador -->
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+
+<style>
+  :root {
+    --bg:       #0a0f1a;
+    --surface:  #111827;
+    --border:   #1f2d45;
+    --accent:   #3b82f6;
+    --green:    #22c55e;
+    --red:      #ef4444;
+    --amber:    #f59e0b;
+    --text:     #e2e8f0;
+    --muted:    #64748b;
+  }
+
+  * { margin:0; padding:0; box-sizing:border-box; }
+
+  body {
+    min-height: 100vh;
+    background: var(--bg);
+    font-family: system-ui, -apple-system, sans-serif;
+    color: var(--text);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 24px 16px;
+  }
+
+  h1 {
+    font-size: 22px;
+    font-weight: 600;
+    margin-bottom: 4px;
+    letter-spacing: -0.3px;
+  }
+
+  .subtitle {
+    color: var(--muted);
+    font-size: 13px;
+    margin-bottom: 28px;
+  }
+
+  /* Estado de conexión MQTT */
+  .conn-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 500;
+    margin-bottom: 28px;
+    border: 1px solid transparent;
+    transition: all 0.3s;
+  }
+  .conn-badge.conectando { background: rgba(245,158,11,0.1); border-color: rgba(245,158,11,0.3); color: var(--amber); }
+  .conn-badge.conectado  { background: rgba(34,197,94,0.1);  border-color: rgba(34,197,94,0.3);  color: var(--green); }
+  .conn-badge.error      { background: rgba(239,68,68,0.1);  border-color: rgba(239,68,68,0.3);  color: var(--red); }
+
+  .dot {
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .dot.pulse { animation: pulse 1.5s ease-in-out infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  /* Tarjeta principal */
+  .card {
+    width: 100%;
+    max-width: 360px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 32px 28px;
+    text-align: center;
+  }
+
+  /* Ícono candado */
+  .lock-wrap {
+    width: 96px;
+    height: 96px;
+    margin: 0 auto 24px;
+    border-radius: 50%;
+    border: 2px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 44px;
+    transition: all 0.4s ease;
+    background: rgba(255,255,255,0.02);
+  }
+  .lock-wrap.abierto { border-color: var(--green); box-shadow: 0 0 24px rgba(34,197,94,0.2); }
+  .lock-wrap.error-anim { border-color: var(--red); animation: shake 0.4s ease; }
+  @keyframes shake {
+    0%,100%{transform:translateX(0)} 20%{transform:translateX(-8px)}
+    40%{transform:translateX(8px)} 60%{transform:translateX(-5px)} 80%{transform:translateX(5px)}
+  }
+
+  .lock-label {
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 24px;
+  }
+
+  /* Estado puerta */
+  .estado-puerta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    padding: 4px 14px;
+    border-radius: 20px;
+    margin-bottom: 24px;
+    background: rgba(100,116,139,0.1);
+    border: 1px solid rgba(100,116,139,0.2);
+    color: var(--muted);
+    transition: all 0.3s;
+  }
+  .estado-puerta.abierta { background: rgba(34,197,94,0.1); border-color: rgba(34,197,94,0.3); color: var(--green); }
+  .estado-puerta.cerrada { background: rgba(59,130,246,0.1); border-color: rgba(59,130,246,0.3); color: var(--accent); }
+
+  /* Input código */
+  input[type="password"] {
+    width: 100%;
+    padding: 14px;
+    background: rgba(0,0,0,0.3);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    color: var(--accent);
+    font-size: 24px;
+    letter-spacing: 8px;
+    text-align: center;
+    outline: none;
+    margin-bottom: 14px;
+    transition: border-color 0.2s;
+  }
+  input[type="password"]:focus { border-color: var(--accent); }
+
+  /* Botón */
+  .btn {
+    width: 100%;
+    padding: 14px;
+    background: var(--accent);
+    border: none;
+    border-radius: 12px;
+    color: white;
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s;
+    letter-spacing: 0.3px;
+  }
+  .btn:hover:not(:disabled) { background: #2563eb; transform: translateY(-1px); }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+  /* Feedback */
+  .feedback {
+    margin-top: 16px;
+    font-size: 14px;
+    font-weight: 500;
+    min-height: 20px;
+    transition: all 0.3s;
+  }
+  .feedback.ok    { color: var(--green); }
+  .feedback.err   { color: var(--red); }
+  .feedback.wait  { color: var(--amber); }
+
+  /* Barra de tiempo */
+  .barra-wrap { height: 3px; background: var(--border); border-radius: 3px; margin-top: 12px; overflow: hidden; display: none; }
+  .barra-inner { height: 100%; background: var(--green); transform-origin: left; animation: cerrar 4s linear forwards; }
+  @keyframes cerrar { from{transform:scaleX(1)} to{transform:scaleX(0)} }
+
+  /* Historial */
+  .historial-titulo {
+    font-size: 12px;
+    color: var(--muted);
+    text-align: left;
+    margin: 28px 0 10px;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+  }
+
+  .historial {
+    width: 100%;
+    max-width: 360px;
+  }
+
+  .log-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 6px;
+    font-size: 13px;
+    animation: fadeIn 0.3s ease;
+  }
+  @keyframes fadeIn { from{opacity:0;transform:translateY(-6px)} to{opacity:1;transform:translateY(0)} }
+
+  .log-item .log-msg { color: var(--text); }
+  .log-item .log-hora { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .log-item.ok  { border-left: 3px solid var(--green); }
+  .log-item.err { border-left: 3px solid var(--red); }
+  .log-item.info{ border-left: 3px solid var(--accent); }
+
+  .footer {
+    margin-top: 32px;
+    font-size: 11px;
+    color: rgba(100,116,139,0.5);
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+
+<h1>Cerradura Inteligente</h1>
+<p class="subtitle">Control remoto via MQTT</p>
+
+<div class="conn-badge conectando" id="connBadge">
+  <div class="dot pulse"></div>
+  <span id="connText">Conectando...</span>
+</div>
+
+<div class="card">
+
+  <div class="lock-wrap" id="lockIcon">🔒</div>
+
+  <div class="estado-puerta" id="estadoPuerta">
+    <div class="dot"></div>
+    <span id="estadoTexto">Desconocido</span>
+  </div>
+
+  <input
+    type="password"
+    id="codigo"
+    placeholder="••••"
+    maxlength="8"
+    autocomplete="off"
+  />
+
+  <button class="btn" id="btn" onclick="abrirPuerta()" disabled>
+    Abrir puerta
+  </button>
+
+  <div class="feedback" id="feedback"></div>
+  <div class="barra-wrap" id="barraWrap">
+    <div class="barra-inner" id="barraInner"></div>
+  </div>
+
+</div>
+
+<div class="historial">
+  <p class="historial-titulo">Actividad reciente</p>
+  <div id="logList"></div>
+</div>
+
+<p class="footer">
+  Broker: broker.hivemq.com &nbsp;|&nbsp; Topic: cerradura/abc123
+</p>
+
+<script>
+  // =====================================================
+  //   CONFIGURACIÓN — debe coincidir con el ESP32
+  // =====================================================
+  const MQTT_BROKER   = "wss://broker.hivemq.com:8884/mqtt";
+  const TOPIC_COMANDO = "cerradura/abc123/comando";   // <-- igual que el ESP32
+  const TOPIC_ESTADO  = "cerradura/abc123/estado";    // <-- igual que el ESP32
+  const CLIENT_ID     = "web-" + Math.random().toString(16).substr(2, 8);
+
+  // =====================================================
+
+  let client = null;
+  let esperandoRespuesta = false;
+  let timeoutRespuesta   = null;
+
+  function hora() {
+    return new Date().toLocaleTimeString("es-MX", {hour:"2-digit", minute:"2-digit", second:"2-digit"});
+  }
+
+  function agregarLog(msg, tipo = "info") {
+    const lista = document.getElementById("logList");
+    const item  = document.createElement("div");
+    item.className = `log-item ${tipo}`;
+    item.innerHTML = `<span class="log-msg">${msg}</span><span class="log-hora">${hora()}</span>`;
+    lista.insertBefore(item, lista.firstChild);
+    // Máximo 8 entradas
+    while (lista.children.length > 8) lista.removeChild(lista.lastChild);
+  }
+
+  function setBadge(estado) {
+    const badge = document.getElementById("connBadge");
+    const dot   = badge.querySelector(".dot");
+    const texto = document.getElementById("connText");
+    badge.className = "conn-badge " + estado;
+    if (estado === "conectando") { dot.classList.add("pulse"); texto.textContent = "Conectando..."; }
+    if (estado === "conectado")  { dot.classList.remove("pulse"); texto.textContent = "Conectado al broker"; }
+    if (estado === "error")      { dot.classList.remove("pulse"); texto.textContent = "Sin conexión"; }
+  }
+
+  function setEstadoPuerta(estado) {
+    const el   = document.getElementById("estadoPuerta");
+    const text = document.getElementById("estadoTexto");
+    const icon = document.getElementById("lockIcon");
+    if (estado === "ABIERTA") {
+      el.className = "estado-puerta abierta";
+      text.textContent = "Puerta abierta";
+      icon.textContent = "🔓";
+      icon.className   = "lock-wrap abierto";
+    } else if (estado === "CERRADA" || estado === "ONLINE") {
+      el.className = "estado-puerta cerrada";
+      text.textContent = estado === "ONLINE" ? "ESP32 en línea" : "Puerta cerrada";
+      icon.textContent = "🔒";
+      icon.className   = "lock-wrap";
+    }
+  }
+
+  // =====================================================
+  //   CONECTAR AL BROKER
+  // =====================================================
+  function conectar() {
+    setBadge("conectando");
+    agregarLog("Conectando al broker MQTT...", "info");
+
+    client = mqtt.connect(MQTT_BROKER, {
+      clientId: CLIENT_ID,
+      clean:    true,
+      reconnectPeriod: 3000,
+    });
+
+    client.on("connect", () => {
+      setBadge("conectado");
+      agregarLog("Conectado a HiveMQ", "ok");
+      client.subscribe(TOPIC_ESTADO);
+      document.getElementById("btn").disabled = false;
+      // Preguntar estado actual
+      client.publish(TOPIC_COMANDO, "ESTADO");
+    });
+
+    client.on("message", (topic, payload) => {
+      const msg = payload.toString();
+      console.log("Mensaje:", topic, msg);
+
+      if (topic === TOPIC_ESTADO) {
+        setEstadoPuerta(msg);
+
+        if (esperandoRespuesta) {
+          clearTimeout(timeoutRespuesta);
+          esperandoRespuesta = false;
+
+          const feedback = document.getElementById("feedback");
+          const btn      = document.getElementById("btn");
+          const barraWrap= document.getElementById("barraWrap");
+          const barraIn  = document.getElementById("barraInner");
+
+          if (msg === "ABIERTA") {
+            feedback.textContent = "✅ Acceso permitido";
+            feedback.className   = "feedback ok";
+            agregarLog("Acceso permitido — puerta abierta", "ok");
+
+            barraWrap.style.display = "block";
+            barraIn.style.animation = "none";
+            void barraIn.offsetWidth;
+            barraIn.style.animation = "cerrar 4s linear forwards";
+
+            setTimeout(() => {
+              feedback.textContent = "";
+              feedback.className   = "feedback";
+              barraWrap.style.display = "none";
+              btn.disabled = false;
+              document.getElementById("codigo").value = "";
+            }, 4500);
+
+          } else if (msg === "ERROR") {
+            feedback.textContent = "❌ Código incorrecto";
+            feedback.className   = "feedback err";
+            document.getElementById("lockIcon").className = "lock-wrap error-anim";
+            agregarLog("Código incorrecto", "err");
+            document.getElementById("codigo").value = "";
+
+            setTimeout(() => {
+              feedback.textContent = "";
+              feedback.className   = "feedback";
+              document.getElementById("lockIcon").className = "lock-wrap";
+              btn.disabled = false;
+            }, 2000);
+          }
+        } else {
+          // Actualización de estado sin que nosotros la pedimos (el ESP32 reportó por su cuenta)
+          if (msg === "CERRADA") agregarLog("Puerta cerrada automáticamente", "info");
+          if (msg === "ONLINE")  agregarLog("ESP32 conectado y listo", "ok");
+        }
+      }
+    });
+
+    client.on("error", (err) => {
+      setBadge("error");
+      agregarLog("Error de conexión: " + err.message, "err");
+    });
+
+    client.on("offline", () => {
+      setBadge("error");
+      agregarLog("Desconectado del broker", "err");
+      document.getElementById("btn").disabled = true;
+    });
+
+    client.on("reconnect", () => {
+      setBadge("conectando");
+      agregarLog("Reconectando...", "info");
+    });
+  }
+
+  // =====================================================
+  //   ENVIAR COMANDO
+  // =====================================================
+  function abrirPuerta() {
+    const codigo   = document.getElementById("codigo").value.trim();
+    const feedback = document.getElementById("feedback");
+    const btn      = document.getElementById("btn");
+
+    if (!codigo) {
+      feedback.textContent = "⚠ Ingresa el código";
+      feedback.className   = "feedback err";
+      return;
+    }
+
+    if (!client || !client.connected) {
+      feedback.textContent = "⚠ Sin conexión al broker";
+      feedback.className   = "feedback err";
+      return;
+    }
+
+    btn.disabled = true;
+    feedback.textContent = "Enviando...";
+    feedback.className   = "feedback wait";
+    esperandoRespuesta   = true;
+
+    // Publicar comando
+    client.publish(TOPIC_COMANDO, "ABRIR:" + codigo);
+    agregarLog("Comando enviado al ESP32", "info");
+
+    // Timeout si el ESP32 no responde en 8 segundos
+    timeoutRespuesta = setTimeout(() => {
+      if (esperandoRespuesta) {
+        esperandoRespuesta   = false;
+        feedback.textContent = "⚠ Sin respuesta del ESP32";
+        feedback.className   = "feedback err";
+        agregarLog("Timeout — ESP32 sin respuesta", "err");
+        btn.disabled = false;
+      }
+    }, 8000);
+  }
+
+  // Enter para enviar
+  document.getElementById("codigo").addEventListener("keydown", e => {
+    if (e.key === "Enter") abrirPuerta();
+  });
+
+  // Iniciar conexión
+  conectar();
+</script>
+
+</body>
+</html>
